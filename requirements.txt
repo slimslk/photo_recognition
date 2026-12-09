@@ -1,0 +1,13 @@
+# Core ML / Face Recognition (works on Colab T4 GPU and CPU)
+insightface>=0.7.3
+numpy>=1.24.0,<3.0.0
+opencv-python-headless>=4.8.0
+Pillow>=10.0.0
+pillow-heif>=0.16.0
+tqdm>=4.66.0
+
+# ONNX Runtime:
+# - On Colab T4 GPU install: onnxruntime-gpu>=1.19.0
+# - On Colab CPU install:    onnxruntime>=1.19.0
+# The Colab notebook automatically picks the right package for the active runtime.
+onnxruntime>=1.19.0
