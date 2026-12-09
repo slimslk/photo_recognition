@@ -46,13 +46,20 @@ inside Google Colab.
      threshold tuning or re-filtering (`refilter`) works in seconds on CPU
      without re-running face detection.
 
-3. **Safe Google Drive Photo Handling**:
+3. **Safe Google Drive Photo Handling & Performance**:
    - Support `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`, `.tif`, `.tiff`, `.heic`,
-     `.heif` (case-insensitive).
+     `.heif` (case-insensitive, including iPhone HEIC via `pillow-heif`; note
+     Live Photo `.MOV` clips and ProRAW `.DNG` files are skipped by default).
    - Always apply EXIF orientation (`ImageOps.exif_transpose`) before face
      detection so rotated phone photos are upright.
-   - Downscale oversized images *in memory only* (`max_image_side`, default 1600)
-     for detection speed and RAM safety; always copy the original untouched file.
+   - Use fast JPEG DCT downscaling (`Image.draft("RGB", (max_image_side, max_image_side))`)
+     plus `BILINEAR` resampling *in memory only* (`max_image_side`, default `1024`)
+     for speed and RAM safety; always copy the original untouched file byte-for-byte
+     (`shutil.copy2` + atomic `os.replace`).
+   - Keep large-archive Colab defaults tuned for 15k+ photo libraries:
+     `prefetch_workers=6`, `prefetch_queue_size=32`, `sync_every=250`, and
+     expose `det_size` (`640`/`480`/`320`) + per-stage timing breakdown
+     (I/O wait vs inference vs copy vs DB sync).
    - Automatically exclude `output_dir`, `reference_path`, and hidden/system
      folders (`.Trash`, `.ipynb_checkpoints`) from scanning to prevent recursive
      self-copying.
@@ -77,10 +84,24 @@ inside Google Colab.
 - `src/photo_finder/recognizer.py` — `FaceRecognizer` protocol + `InsightFaceRecognizer` implementation.
 - `src/photo_finder/state_store.py` — SQLite checkpoint, embedding cache, atomic Drive sync.
 - `src/photo_finder/copier.py` — Collision-safe copying and CSV report generation.
-- `src/photo_finder/pipeline.py` — End-to-end scan/resume/match/copy + fast `refilter_from_cache`.
+- `src/photo_finder/renamer.py` — Chronological renaming (`YYYY_MM_DD_photo_0001.ext`) with date priority EXIF -> original folder -> original filename -> mtime, two-phase atomic rename, and FUSE-safe SQLite checkpoint + CSV update.
+- `src/photo_finder/pipeline.py` — End-to-end scan/resume/match/copy + fast `refilter_from_cache` + `rename_copied_photos`.
 - `src/photo_finder/cli.py` — CLI wrapper (`python -m photo_finder`).
 - `colab/find_photos_by_face.ipynb` — Ready-to-run Google Colab notebook.
 - `tests/` — Unit and integration tests runnable locally via `python3 -m unittest discover -s tests -v`.
+
+## Known Colab Troubleshooting
+
+- **GPU detected (`Tesla T4`), but `providers=['CPUExecutionProvider']`**:
+  Caused by CPU `onnxruntime` overwriting `onnxruntime-gpu` in `site-packages/onnxruntime/`
+  or an already-imported `onnxruntime` module in memory. Fix: run Step 2 (which
+  uninstalls both `onnxruntime` and `onnxruntime-gpu` and cleanly installs
+  `onnxruntime-gpu` after `insightface`), then **Restart session** in Colab and
+  run Steps 1, 3, 4, 5.
+- **Silent CPU fallback during `FaceAnalysis.prepare()`**:
+  `InsightFaceRecognizer._inspect_session_providers()` verifies every loaded
+  model's actual `session.get_providers()`. Ensure `preload_cuda_libraries()` runs
+  before GPU session creation.
 
 ## Standard Development Workflow
 

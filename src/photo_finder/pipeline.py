@@ -24,6 +24,7 @@ from .recognizer import (
     InsightFaceRecognizer,
     best_match_similarity,
 )
+from .renamer import ExifDateReader, RenameStats, rename_sorted_photos
 from .state_store import FileRecord, StateStore
 
 logger = logging.getLogger(__name__)
@@ -621,3 +622,28 @@ class FacePhotoPipeline:
 
         stats.elapsed_seconds = time.monotonic() - start_time
         return stats
+
+    def rename_copied_photos(
+        self,
+        prefix: str = "photo",
+        min_digits: int = 4,
+        lowercase_ext: bool = True,
+        dry_run: Optional[bool] = None,
+        exif_reader: Optional[ExifDateReader] = None,
+    ) -> RenameStats:
+        """Chronologically rename copied photos in `output_dir`: `YYYY_MM_DD_<prefix>_0001.<ext>`."""
+        effective_dry_run = self.config.dry_run if dry_run is None else dry_run
+        return rename_sorted_photos(
+            output_dir=self.config.output_dir,
+            prefix=prefix,
+            min_digits=min_digits,
+            lowercase_ext=lowercase_ext,
+            dry_run=effective_dry_run,
+            drive_state_db=self.config.drive_state_db,
+            local_state_db=self.config.local_state_db,
+            model_pack=self.config.model_pack,
+            write_csv_report=self.config.write_csv_report,
+            extensions=self.config.extensions,
+            excluded_dir_names=self.config.excluded_dir_names,
+            exif_reader=exif_reader,
+        )

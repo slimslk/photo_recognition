@@ -109,6 +109,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Не сканировать Drive заново — мгновенно пересчитать совпадения по кэшу эмбеддингов.",
     )
     parser.add_argument(
+        "--rename-only",
+        action="store_true",
+        help="Переименовать уже найденные фото в --output по дате: ГГГГ_ММ_ДД_<prefix>_0001.<ext>.",
+    )
+    parser.add_argument(
+        "--rename-prefix",
+        type=str,
+        default="photo",
+        help="Префикс имени при --rename-only (по умолчанию: photo -> 2024_07_15_photo_0001.jpg).",
+    )
+    parser.add_argument(
+        "--rename-digits",
+        type=int,
+        default=4,
+        help="Минимальное число цифр в сквозной нумерации при --rename-only (по умолчанию: 4).",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="Подробный вывод логов.",
@@ -145,6 +162,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
 
     pipeline = FacePhotoPipeline(config)
+    if args.rename_only:
+        rename_stats = pipeline.rename_copied_photos(
+            prefix=args.rename_prefix,
+            min_digits=args.rename_digits,
+            dry_run=args.dry_run,
+        )
+        print("\n" + "=" * 60)
+        print(rename_stats.summary(max_examples=20))
+        print("=" * 60)
+        return 0
+
     if args.refilter_only:
         stats = pipeline.refilter_from_cache()
     else:

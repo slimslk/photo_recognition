@@ -1,7 +1,7 @@
 # Статус проекта: Photo Finder по лицу (Google Colab T4 / CPU)
 
 > Последнее обновление: 2026-12-09
-> Текущая фаза: Базовая версия готова к запуску в Google Colab
+> Текущая фаза: Проверено и работает в Google Colab на реальном архиве (15 900+ фото, T4 GPU)
 
 ## Цель проекта
 
@@ -24,27 +24,34 @@
 | 7 | Модуль чекпоинтов и кэша эмбеддингов (`state_store.py`) | ✅ Готово | Локальный SQLite + атомарная синхронизация на Google Drive + проверка модели |
 | 8 | Модуль копирования и отчётов (`copier.py`) | ✅ Готово | Копирование без коллизий (`__<hash>`), атомарная запись, CSV-отчёт |
 | 9 | Основной пайплайн и CLI (`pipeline.py`, `cli.py`, `__main__.py`) | ✅ Готово | Prefetch, resume, `dry_run`, быстрый пересчёт по порогу (`refilter_from_cache`) |
-| 10 | Ноутбук для Google Colab (`colab/find_photos_by_face.ipynb`) и `README.md` | ✅ Готово | 7 шагов с формами `#@param`, визуализацией пограничных фото и refilter |
-| 11 | Автотесты и локальная верификация (`tests/`) | ✅ Готово | 18/18 тестов пройдено, проверен синтаксис всех ячеек ноутбука и CLI |
+| 10 | Ноутбук для Google Colab (`colab/find_photos_by_face.ipynb`) и `README.md` | ✅ Готово | 8 шагов с формами `#@param`, визуализацией пограничных фото, `refilter` и переименованием по дате |
+| 11 | Автотесты и локальная верификация (`tests/`) | ✅ Готово | 25/25 тестов пройдено, проверен синтаксис всех ячеек ноутбука и CLI |
 | 12 | Фикс запуска `onnxruntime-gpu` на Colab T4 + ускорение I/O | ✅ Готово | Чистая переустановка `onnxruntime-gpu`, `preload_cuda_libraries`, проверка `session.get_providers()`, `JPEG draft()` + `BILINEAR`, профилирование I/O vs нейросеть |
+| 13 | Запуск и подтверждение работы в Google Colab (15 900+ фото, T4 GPU) | ✅ Готово | Подтверждено пользователем: T4 GPU и ускоренный пайплайн работают корректно |
+| 14 | Хронологическое переименование найденных фото (`renamer.py`, Шаг 8, CLI `--rename-only`) | ✅ Готово | Формат `ГГГГ_ММ_ДД_photo_0001.ext`, приоритет дат EXIF → исходная папка → имя файла → `mtime`, двухфазное переименование + обновление чекпоинта и CSV |
 
 ## Результаты проверки
 
-- `PYTHONPATH=src python3 -m unittest discover -s tests -v` — **18 из 18 тестов пройдено (`OK`)**:
+- `PYTHONPATH=src python3 -m unittest discover -s tests -v` — **25 из 25 тестов пройдено (`OK`)**:
   - `test_config_and_device.py`: валидация `FinderConfig`, автовыбор T4 GPU, откат на CPU без GPU / без `onnxruntime-gpu`, ручные режимы `cpu` и `cuda`.
   - `test_state_store.py`: сериализация/десериализация float32-эмбеддингов, синхронизация локального SQLite -> Google Drive -> восстановление в новой среде (T4 -> CPU), защита от смешивания `buffalo_l` и `buffalo_s`.
   - `test_image_io_and_copier.py`: рекурсивный поиск с исключениями (`.Trash`, вложенные `output`/`reference`), разрешение коллизий имён файлов, сохранение структуры, CSV-отчёт.
   - `test_pipeline.py`: сквозной сценарий **T4 запуск -> смена среды на CPU с дозагрузкой нового фото -> мгновенный `refilter_from_cache` по новому порогу**, а также валидация JSON и Python AST всех ячеек `colab/find_photos_by_face.ipynb`.
+  - `test_renamer.py`: парсинг дат (EXIF, папки, имена файлов с защитой от номеров кадров типа `IMG_1998`, `mtime`), проверка строгого приоритета дат, `dry_run`, двухфазное безопасное переименование, обновление чекпоинта и CSV, защита от дубликатов при повторном запуске пайплайна.
 - `PYTHONPATH=src python3 -m photo_finder --help` — успешно.
 
-## Следующие шаги (для запуска в Google Colab)
+- **Проверка в Google Colab**: подтверждена рабочая эксплуатация на реальном архиве **15 900+ фото** на **Tesla T4** после устранения конфликта `onnxruntime` / `onnxruntime-gpu`.
 
-- [ ] Загрузить папку `photo_recognition` на Google Диск (или в GitHub-репозиторий).
-- [ ] Поместить 1–5 эталонных фотографий человека в `/content/drive/MyDrive/photo_reference`.
-- [ ] Открыть `colab/find_photos_by_face.ipynb` в Google Colab (среда T4 GPU) и выполнить тестовый прогон (можно сначала с `DRY_RUN = True`).
-- [ ] При необходимости скорректировать `THRESHOLD` через Шаги 6 и 7 ноутбука.
+## Возможные следующие шаги (опционально)
+
+- [x] Загрузить папку `photo_recognition` на Google Диск и подготовить эталонные фото.
+- [x] Запустить `colab/find_photos_by_face.ipynb` в Google Colab на T4 GPU и убедиться в стабильной работе.
+- [ ] После завершения прогона проверить пограничные совпадения (Шаг 6) и при необходимости подстроить `THRESHOLD` через быстрый `refilter_from_cache` (Шаг 7).
+- [ ] *(При необходимости)* Добавить поддержку Apple ProRAW (`.DNG`) через `rawpy` или сжатие кэша эмбеддингов в `float16`.
 
 ## Журнал работы
 
 - **2026-12-09**: Создан файл скилла `.agents/skills/colab-face-finder/SKILL.md`, инициализирован `STATUS.md`, реализован пакет `src/photo_finder`, ноутбук `colab/find_photos_by_face.ipynb`, `README.md` и набор автотестов `tests/` (17/17 passed).
 - **2026-12-09 (оптимизация T4 GPU и I/O)**: Устранён конфликт `onnxruntime` vs `onnxruntime-gpu` в Colab-ноутбуке, добавлены `preload_cuda_libraries()` и проверка реальных `session.get_providers()`, ускорено декодирование JPEG (`Image.draft()` + `BILINEAR`), обновлены дефолты (`MAX_IMAGE_SIDE=1024`, `PREFETCH_WORKERS=6`, `SYNC_EVERY=250`, добавлен `DET_SIZE`) и профилирование времени I/O vs нейросеть (18/18 passed).
+- **2026-12-09 (подтверждение в Colab)**: Пользователь подтвердил стабильную работу пайплайна в Google Colab на реальном архиве (15 900+ фото); актуализированы `SKILL.md` и `STATUS.md`.
+- **2026-12-09 (переименование по дате)**: Добавлен модуль `src/photo_finder/renamer.py`, метод `FacePhotoPipeline.rename_copied_photos()`, CLI-флаги `--rename-only` / `--rename-prefix` / `--rename-digits`, Шаг 8 в Colab-ноутбуке (с `PREVIEW_ONLY` и автоматическим обновлением чекпоинта/CSV) и 7 новых тестов в `tests/test_renamer.py` (25/25 passed).
