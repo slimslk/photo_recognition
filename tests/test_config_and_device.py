@@ -17,6 +17,9 @@ class TestFinderConfig(unittest.TestCase):
         self.assertEqual(cfg.drive_state_db, Path("/tmp/out/.face_finder_state.sqlite"))
         self.assertEqual(cfg.device, "auto")
         self.assertEqual(cfg.model_pack, "buffalo_l")
+        self.assertEqual(cfg.max_image_side, 1024)
+        self.assertEqual(cfg.prefetch_workers, 6)
+        self.assertEqual(cfg.sync_every, 250)
         self.assertIn(".heic", cfg.extensions)
 
     def test_invalid_threshold_raises(self) -> None:

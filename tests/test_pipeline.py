@@ -112,6 +112,7 @@ class TestPipelineEndToEnd(unittest.TestCase):
             self.assertEqual(stats_t4.copied_now, 2)
             self.assertEqual(stats_t4.no_match, 2)
             self.assertEqual(stats_t4.no_face, 1)
+            self.assertIn("Профиль времени (на фото):", stats_t4.summary())
             self.assertTrue((out_dir / "match_exact.jpg").exists())
             self.assertTrue((out_dir / "group_with_target.jpg").exists())
             self.assertFalse((out_dir / "borderline.jpg").exists())
@@ -183,6 +184,32 @@ class TestColabNotebookValidity(unittest.TestCase):
                 ast.parse(src)
             except SyntaxError as exc:
                 self.fail(f"SyntaxError in Colab code cell #{idx}: {exc}")
+
+
+class TestSessionProviderInspection(unittest.TestCase):
+    def test_inspect_session_providers(self) -> None:
+        from photo_finder.recognizer import InsightFaceRecognizer
+
+        class _DummySession:
+            def __init__(self, provs: List[str]) -> None:
+                self._provs = provs
+
+            def get_providers(self) -> List[str]:
+                return self._provs
+
+        class _DummyModel:
+            def __init__(self, provs: List[str]) -> None:
+                self.session = _DummySession(provs)
+
+        class _DummyApp:
+            models = {
+                "detection": _DummyModel(["CUDAExecutionProvider", "CPUExecutionProvider"]),
+                "recognition": _DummyModel(["CUDAExecutionProvider", "CPUExecutionProvider"]),
+            }
+
+        provs = InsightFaceRecognizer._inspect_session_providers(_DummyApp())
+        self.assertEqual(provs["detection"][0], "CUDAExecutionProvider")
+        self.assertEqual(provs["recognition"][0], "CUDAExecutionProvider")
 
 
 if __name__ == "__main__":

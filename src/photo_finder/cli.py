@@ -65,21 +65,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Порог косинусного сходства (0.35..0.50; по умолчанию 0.42).",
     )
     parser.add_argument(
+        "--det-size",
+        type=int,
+        default=640,
+        help="Размер входа детектора лиц (640 — точнее, 480 или 320 — быстрее на CPU).",
+    )
+    parser.add_argument(
         "--max-image-side",
         type=int,
-        default=1600,
+        default=1024,
         help="Максимальная сторона фото в памяти при детекции лиц (оригинал копируется без изменений).",
     )
     parser.add_argument(
         "--prefetch-workers",
         type=int,
-        default=2,
+        default=6,
         help="Число потоков предзагрузки фото с Google Диска.",
     )
     parser.add_argument(
         "--sync-every",
         type=int,
-        default=50,
+        default=250,
         help="Как часто сохранять чекпоинт на Google Диск (в количестве фото).",
     )
     parser.add_argument(
@@ -127,6 +133,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         drive_state_db=args.state_db,
         device=args.device,
         model_pack=args.model_pack,
+        det_size=(args.det_size, args.det_size),
         model_root=args.model_root,
         threshold=args.threshold,
         max_image_side=args.max_image_side,

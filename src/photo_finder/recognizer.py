@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, List, Optional, Protocol, Sequence, Tuple
 
 from .config import DeviceMode, ModelPack
-from .device import RuntimeDeviceInfo, detect_runtime_device
+from .device import RuntimeDeviceInfo, detect_runtime_device, preload_cuda_libraries
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +143,11 @@ class InsightFaceRecognizer:
         return self._device_info
 
     def _build_face_analysis(self, info: RuntimeDeviceInfo):
+        if info.is_gpu:
+            loaded_libs = preload_cuda_libraries()
+            if loaded_libs:
+                logger.debug("Предзагружены CUDA-библиотеки: %s", ", ".join(loaded_libs[:8]))
+
         from insightface.app import FaceAnalysis  # type: ignore
 
         kwargs: dict[str, Any] = {
@@ -159,9 +164,54 @@ class InsightFaceRecognizer:
         app.prepare(ctx_id=info.ctx_id, det_size=self.det_size)
         return app
 
+    @staticmethod
+    def _inspect_session_providers(app: Any) -> dict[str, List[str]]:
+        """Read actual active ONNX Runtime providers from every loaded InsightFace model."""
+        active: dict[str, List[str]] = {}
+        models = getattr(app, "models", None)
+        if isinstance(models, dict):
+            items = models.items()
+        elif isinstance(models, (list, tuple)):
+            items = [(str(idx), m) for idx, m in enumerate(models)]
+        else:
+            return active
+
+        for name, model in items:
+            session = getattr(model, "session", None)
+            get_providers = getattr(session, "get_providers", None)
+            if callable(get_providers):
+                try:
+                    active[str(name)] = list(get_providers())
+                except Exception:
+                    continue
+        return active
+
     def _init_app_with_fallback(self, requested_mode: DeviceMode):
         try:
             app = self._build_face_analysis(self._device_info)
+            if self._device_info.is_gpu:
+                session_providers = self._inspect_session_providers(app)
+                cuda_active = any(
+                    "CUDAExecutionProvider" in provs
+                    for provs in session_providers.values()
+                )
+                if session_providers and not cuda_active:
+                    msg = (
+                        "ONNX Runtime тихо откатился на CPU при создании сессий "
+                        f"({session_providers}). Проверьте установку onnxruntime-gpu и cuDNN 9."
+                    )
+                    if requested_mode == "cuda":
+                        raise RuntimeError(msg)
+                    logger.warning("%s Продолжаю на CPU.", msg)
+                    self._device_info = RuntimeDeviceInfo(
+                        requested_mode=requested_mode,
+                        active_device="cpu",
+                        gpu_name=self._device_info.gpu_name,
+                        providers=["CPUExecutionProvider"],
+                        ctx_id=-1,
+                        cpu_threads=self._device_info.cpu_threads,
+                        fallback_reason="ONNX Runtime тихо откатился на CPU (проверьте onnxruntime-gpu / cuDNN)",
+                    )
             logger.info("InsightFace инициализирован: %s", self._device_info.summary())
             return app
         except Exception as exc:

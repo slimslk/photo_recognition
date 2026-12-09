@@ -45,7 +45,7 @@ class FinderConfig:
     # and periodically sync it to `drive_state_db` on Google Drive.
     drive_state_db: Optional[Path] = None
     local_state_db: Optional[Path] = None
-    sync_every: int = 50
+    sync_every: int = 250
     store_embeddings: bool = True
 
     # Hardware & model settings
@@ -61,9 +61,9 @@ class FinderConfig:
     strict_reference_single_face: bool = False
 
     # Image loading & performance
-    max_image_side: int = 1600
-    prefetch_workers: int = 2
-    prefetch_queue_size: int = 16
+    max_image_side: int = 1024
+    prefetch_workers: int = 6
+    prefetch_queue_size: int = 32
     extensions: Tuple[str, ...] = field(default_factory=lambda: DEFAULT_EXTENSIONS)
     excluded_dir_names: Tuple[str, ...] = field(
         default_factory=lambda: DEFAULT_EXCLUDED_DIR_NAMES

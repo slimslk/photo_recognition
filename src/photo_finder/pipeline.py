@@ -46,6 +46,10 @@ class PipelineStats:
     no_face: int = 0
     errors: int = 0
     elapsed_seconds: float = 0.0
+    load_wait_seconds: float = 0.0
+    infer_seconds: float = 0.0
+    copy_seconds: float = 0.0
+    sync_seconds: float = 0.0
     active_device: str = "unknown"
     report_path: Optional[Path] = None
 
@@ -64,6 +68,15 @@ class PipelineStats:
             f"Без совпадения: {self.no_match} | Без лиц: {self.no_face} | Ошибок: {self.errors}",
             f"Время выполнения: {self.elapsed_seconds:.1f} сек",
         ]
+        if self.processed_now > 0:
+            n = float(self.processed_now)
+            lines.append(
+                "Профиль времени (на фото): "
+                f"ожидание I/O={self.load_wait_seconds / n * 1000:.0f}мс | "
+                f"нейросеть={self.infer_seconds / n * 1000:.0f}мс | "
+                f"копирование={self.copy_seconds / n * 1000:.0f}мс | "
+                f"синхр. БД={self.sync_seconds / n * 1000:.0f}мс"
+            )
         if self.report_path:
             lines.append(f"Отчёт CSV: {self.report_path}")
         return "\n".join(lines)
@@ -196,16 +209,19 @@ class FacePhotoPipeline:
     def _iter_prefetched(
         self,
         items: Sequence[Tuple[Path, str, int, int, Optional[FileRecord]]],
-    ) -> Iterator[Tuple[Path, str, int, int, Optional[FileRecord], Any, Optional[Exception]]]:
+    ) -> Iterator[
+        Tuple[Path, str, int, int, Optional[FileRecord], Any, Optional[Exception], float]
+    ]:
         """Yield loaded images using a bounded thread pool to overlap Drive I/O with inference."""
         workers = self.config.prefetch_workers
         if workers <= 0 or len(items) <= 1:
             for path, rel_path, size, mtime, prev in items:
+                t0 = time.monotonic()
                 try:
                     img = self._image_loader(path, self.config.max_image_side)
-                    yield path, rel_path, size, mtime, prev, img, None
+                    yield path, rel_path, size, mtime, prev, img, None, time.monotonic() - t0
                 except Exception as exc:
-                    yield path, rel_path, size, mtime, prev, None, exc
+                    yield path, rel_path, size, mtime, prev, None, exc, time.monotonic() - t0
             return
 
         queue_limit = max(workers, self.config.prefetch_queue_size)
@@ -235,11 +251,12 @@ class FacePhotoPipeline:
                     pass
 
                 path, rel_path, size, mtime, prev = item
+                t0 = time.monotonic()
                 try:
                     img = fut.result()
-                    yield path, rel_path, size, mtime, prev, img, None
+                    yield path, rel_path, size, mtime, prev, img, None, time.monotonic() - t0
                 except Exception as exc:
-                    yield path, rel_path, size, mtime, prev, None, exc
+                    yield path, rel_path, size, mtime, prev, None, exc, time.monotonic() - t0
 
     def _open_store(self) -> StateStore:
         local_db = _resolve_local_state_db(self.config)
@@ -333,8 +350,9 @@ class FacePhotoPipeline:
                     len(to_process),
                     f"Сканирование ({recognizer.device_info.active_device.upper()})",
                 )
-                for path, rel_path, file_size, mtime_ns, prev, img, load_err in wrapped:
+                for path, rel_path, file_size, mtime_ns, prev, img, load_err, load_wait in wrapped:
                     stats.processed_now += 1
+                    stats.load_wait_seconds += load_wait
                     processed_since_sync += 1
 
                     if load_err is not None:
@@ -368,14 +386,20 @@ class FacePhotoPipeline:
                         store.upsert(rec, store_embeddings=self.config.store_embeddings)
 
                     if processed_since_sync >= self.config.sync_every:
+                        t_sync = time.monotonic()
                         store.sync_to_drive(force=True)
+                        stats.sync_seconds += time.monotonic() - t_sync
                         processed_since_sync = 0
             except KeyboardInterrupt:
                 logger.warning("Прервано пользователем! Сохраняю чекпоинт на Google Диск...")
+                t_sync = time.monotonic()
                 store.sync_to_drive(force=True)
+                stats.sync_seconds += time.monotonic() - t_sync
                 raise
             finally:
+                t_sync = time.monotonic()
                 store.sync_to_drive(force=True)
+                stats.sync_seconds += time.monotonic() - t_sync
 
             if self.config.write_csv_report:
                 report_path = self.config.output_dir / "matches_report.csv"
@@ -465,9 +489,11 @@ class FacePhotoPipeline:
         copier: PhotoCopier,
         stats: PipelineStats,
     ) -> FileRecord:
+        t_infer = time.monotonic()
         try:
             faces = self._filter_faces(recognizer.extract_faces(img))
         except Exception as exc:
+            stats.infer_seconds += time.monotonic() - t_infer
             stats.errors += 1
             return FileRecord(
                 rel_path=rel_path,
@@ -481,6 +507,7 @@ class FacePhotoPipeline:
                 embeddings=None,
                 processed_at=time.time(),
             )
+        stats.infer_seconds += time.monotonic() - t_infer
 
         if not faces:
             stats.no_face += 1
@@ -502,11 +529,13 @@ class FacePhotoPipeline:
 
         if best_sim >= self.config.threshold:
             stats.matched += 1
+            t_copy = time.monotonic()
             dst, did_copy = copier.copy(
                 source_file=path,
                 rel_path=rel_path,
                 previous_copied_path=prev.copied_path if prev else None,
             )
+            stats.copy_seconds += time.monotonic() - t_copy
             if did_copy:
                 stats.copied_now += 1
             else:

@@ -22,6 +22,12 @@ inside Google Colab.
    - Prefer `CUDAExecutionProvider` on T4 GPU, and automatically fall back to
      `CPUExecutionProvider` if no GPU is available or if CUDA/cuDNN initialization
      fails.
+   - In Colab, install `insightface` FIRST, then `pip uninstall -y onnxruntime onnxruntime-gpu`
+     and install `onnxruntime-gpu` cleanly so the CPU `onnxruntime` package never
+     overwrites `onnxruntime-gpu` in `site-packages/onnxruntime/`.
+   - Always preload CUDA/cuDNN libs (`preload_cuda_libraries()`) before creating
+     GPU sessions and verify actual `model.session.get_providers()` after
+     `FaceAnalysis.prepare()` to catch silent ONNX Runtime CPU fallback.
    - Support an explicit override (`device="auto" | "cuda" | "cpu"`) so users
      can force CPU or GPU for debugging.
 

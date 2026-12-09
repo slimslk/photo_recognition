@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import ctypes
+import glob
+import logging
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import List, Optional, Sequence
 
 from .config import DeviceMode
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -56,6 +63,78 @@ def query_nvidia_gpu_name() -> Optional[str]:
 
     lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
     return lines[0] if lines else None
+
+
+def preload_cuda_libraries() -> List[str]:
+    """Best-effort preload of CUDA/cuDNN shared libraries (especially for Google Colab T4).
+
+    In Colab, `onnxruntime-gpu` can fail to locate `libcudnn.so.9` / `libcublas.so.12`
+    unless they are preloaded from PyTorch / `nvidia-*` site-packages or via
+    `onnxruntime.preload_dlls()`.
+    """
+    loaded: List[str] = []
+
+    try:
+        import onnxruntime as ort  # type: ignore
+
+        preload_fn = getattr(ort, "preload_dlls", None)
+        if callable(preload_fn):
+            try:
+                preload_fn(cuda=True, cudnn=True)
+                loaded.append("ort.preload_dlls")
+            except TypeError:
+                preload_fn()
+                loaded.append("ort.preload_dlls")
+            except Exception as exc:
+                logger.debug("ort.preload_dlls() skipped: %s", exc)
+    except Exception:
+        pass
+
+    if not sys.platform.startswith("linux"):
+        return loaded
+
+    # Importing torch on Colab ensures its bundled CUDA/cuDNN libs are discoverable
+    try:
+        import torch  # type: ignore  # noqa: F401
+
+        loaded.append("torch")
+    except Exception:
+        pass
+
+    # Also scan nvidia/*/lib under site-packages for cuDNN 9 / cuBLAS 12 / cuRAND / cuFFT
+    candidate_dirs: List[Path] = []
+    for entry in sys.path:
+        if not entry:
+            continue
+        nvidia_dir = Path(entry) / "nvidia"
+        if nvidia_dir.is_dir():
+            for lib_dir in sorted(nvidia_dir.glob("*/lib")):
+                if lib_dir.is_dir():
+                    candidate_dirs.append(lib_dir)
+
+    lib_patterns = (
+        "libcudart.so.12*",
+        "libcublasLt.so.12*",
+        "libcublas.so.12*",
+        "libcufft.so.11*",
+        "libcurand.so.10*",
+        "libcudnn*.so.9*",
+    )
+    rtld_global = getattr(ctypes, "RTLD_GLOBAL", 0)
+    seen_libs = set()
+    for lib_dir in candidate_dirs:
+        for pattern in lib_patterns:
+            for match in sorted(glob.glob(str(lib_dir / pattern))):
+                if match in seen_libs or not os.path.isfile(match):
+                    continue
+                seen_libs.add(match)
+                try:
+                    ctypes.CDLL(match, mode=rtld_global)
+                    loaded.append(Path(match).name)
+                except OSError:
+                    continue
+
+    return loaded
 
 
 def get_available_ort_providers() -> List[str]:
