@@ -74,6 +74,29 @@ inside Google Colab.
      Validate `meta.model_pack` on load and fail with a clear error message if
      the user switches model packs on an existing checkpoint.
 
+5. **Chronological Post-Scan Renaming (`renamer.py`)**:
+   - Target format: `YYYY_MM_DD_<prefix>_0001.<ext>` (default `prefix="photo"`,
+     global chronological numbering with `max(min_digits, len(str(total)))`
+     digits, lowercased extension).
+   - Strict date resolution priority:
+     1. EXIF capture date (`DateTimeOriginal` / `DateTimeDigitized` / `DateTime`,
+        including iPhone `.heic`/`.heif` via `pillow-heif`);
+     2. Original folder name (from checkpoint `rel_path` parent folders, deepest
+        first; supports full dates and partial `YYYY-MM` / `YYYY` fallbacks);
+     3. Original filename (full date only — never treat camera frame counters
+        like `IMG_1998` as years);
+     4. File modification time (`mtime`).
+   - Always execute renames in **two phases** (`src -> unique tmp -> dst`) so
+     re-ordering or shifting counters never overwrites existing files.
+   - Keep `dry_run=True` completely read-only (never write to SQLite on Drive
+     FUSE); on real runs, update `copied_path` in the SQLite checkpoint via
+     local SSD + atomic Drive sync and regenerate `matches_report.csv` so
+     subsequent pipeline runs remain duplicate-free.
+
+## Repository
+
+- GitHub remote: `git@github.com:slimslk/photo_recognition.git` (branch `main`).
+
 ## Project Layout
 
 - `STATUS.md` — Living tracker of milestones, tasks, and verification results.
